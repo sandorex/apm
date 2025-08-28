@@ -1,9 +1,29 @@
 import subprocess
 import json
 import sys
+import os
 from pathlib import Path
 
 from .settings import load_settings, get_user_home
+
+BASE_TEMPLATE = """
+# DO NOT EDIT
+# THIS FILE SHOULD ONLY BE EDITED USING APM COMMANDS
+
+{ pkgs, ... }:
+
+{
+  environment.systemPackages = with pkgs; [
+  ];
+
+  home.packages = with pkgs; [
+  ];
+
+  services.flatpak.packages = [
+  ];
+}
+
+"""
 
 def add(pkg_name: str, method: str = None):
     settings = load_settings()
@@ -17,8 +37,9 @@ def add(pkg_name: str, method: str = None):
     matches = []
     if method in ["nix_environment", "home_manager"]:
         try:
+            print("Searching nix db (this may take a while)")
             result = subprocess.run(
-                ["nix", "search", "nixpkgs", pkg_name, "--json"],
+                ["nix", "--extra-experimental-features", "nix-command", "--extra-experimental-features", "flakes", "search", "nixpkgs", pkg_name, "--json"],
                 capture_output=True,
                 text=True,
                 check=True
@@ -64,20 +85,21 @@ def add(pkg_name: str, method: str = None):
         sys.stderr.write("Invalid selection.\n")
         return
 
-    if method == "nix_environment":
-        nix_env_file_path = Path(settings["installation_files"]["nix_environment"].replace("~", str(user_home)))
-        try:
-            nix_env_content = nix_env_file_path.read_text()
-        except FileNotFoundError:
-            sys.stderr.write(f"Error: file not found at {nix_env_file_path}!\n")
-            return
-        except Exception as e:
-            sys.stderr.write(f"Error reading Nix environment file: {e}\n")
-            return
+    packages_file_path = Path(settings["installation_files"]["packages_file"]).expanduser()
+    try:
+        packages_file_content = packages_file_path.read_text()
+    except FileNotFoundError:
+        packages_file_path.write_text(BASE_TEMPLATE)
+        packages_file_content = BASE_TEMPLATE
+        print(f"Package file '{packages_file_path}' has been initialized")
+    except Exception as e:
+        sys.stderr.write(f"Error reading packages file: {e}\n")
+        return
 
+    if method == "nix_environment":
         package_name = selected_attr.split(".")[-1]
 
-        lines = nix_env_content.splitlines(keepends=True)
+        lines = packages_file_content.splitlines(keepends=True)
         insert_line_str = "  environment.systemPackages = with pkgs; ["
         end_list_str = "  ];"
         found_insert_index = -1
@@ -93,7 +115,7 @@ def add(pkg_name: str, method: str = None):
 
         if found_insert_index == -1 or found_end_index == -1:
             sys.stderr.write(
-                f"Error: Could not find package list in {nix_env_file_path}\n"
+                f"Error: Could not find nix package list in {packages_file_path}\n"
                 f"Expected to find:\n{insert_line_str}\n...\n{end_list_str}\n"
             )
             return
@@ -105,38 +127,28 @@ def add(pkg_name: str, method: str = None):
                 break
 
         if package_already_exists:
-            print(f"{package_name} already exists in {nix_env_file_path}, skipping addition.")
+            print(f"{package_name} already exists in {packages_file_path}, skipping addition.")
             return
 
         new_line = f"    {package_name}\n"
         lines.insert(found_end_index, new_line)
 
         try:
-            backup_path = nix_env_file_path.with_suffix(".bak")
-            backup_path.write_text(nix_env_content)
+            backup_path = packages_file_path.with_suffix(".bak")
+            backup_path.write_text(packages_file_content)
 
-            nix_env_file_path.write_text("".join(lines))
-            print(f"Successfully added {package_name} to {nix_env_file_path}")
+            packages_file_path.write_text("".join(lines))
+            print(f"Successfully added {package_name} to {packages_file_path}")
 
             return
         except Exception as e:
-            sys.stderr.write(f"Failed to write changes to {nix_env_file_path}: {e}\n")
+            sys.stderr.write(f"Failed to write changes to {packages_file_path}: {e}\n")
             return
 
     elif method == "home_manager":
-        hm_file_path = Path(settings["installation_files"]["home_manager"].replace("~", str(user_home)))
-        try:
-            hm_content = hm_file_path.read_text()
-        except FileNotFoundError:
-            sys.stderr.write(f"Error: file not found at {hm_file_path}\n")
-            return
-        except Exception as e:
-            sys.stderr.write(f"Error reading home-manager file: {e}\n")
-            return
-
         package_name = selected_attr.split(".")[-1]
 
-        lines = hm_content.splitlines(keepends=True)
+        lines = packages_file_content.splitlines(keepends=True)
         insert_line_str = "  home.packages = with pkgs; ["
         end_list_str = "  ];"
         found_insert_index = -1
@@ -152,8 +164,8 @@ def add(pkg_name: str, method: str = None):
 
         if found_insert_index == -1 or found_end_index == -1:
             sys.stderr.write(
-                f"Error: Could not find package list in {hm_file_path}\n"
-                f"Expected to find:\n{insert_line_str}\n...\n{end_list_str}\n"
+                f"Error: Could not find home-manager package list in {packages_file_path}\n"
+                f"Expected to find:\n{insert_line_str}\n...\n{packages_file_path}\n"
             )
             return
 
@@ -164,44 +176,34 @@ def add(pkg_name: str, method: str = None):
                 break
 
         if package_already_exists:
-            print(f"{package_name} already exists in {hm_file_path}, skipping addition.")
+            print(f"{package_name} already exists in {packages_file_path}, skipping addition.")
             return
 
         new_line = f"    {package_name}\n"
         lines.insert(found_end_index, new_line)
 
         try:
-            backup_path = hm_file_path.with_suffix(".bak")
-            backup_path.write_text(hm_content)
+            backup_path = packages_file_path.with_suffix(".bak")
+            backup_path.write_text(packages_file_content)
 
-            hm_file_path.write_text("".join(lines))
-            print(f"Successfully added {package_name} to {hm_file_path}")
+            packages_file_path.write_text("".join(lines))
+            print(f"Successfully added {package_name} to {packages_file_path}")
 
             return
         except Exception as e:
-            sys.stderr.write(f"Failed to write changes to {hm_file_path}: {e}\n")
+            sys.stderr.write(f"Failed to write changes to {packages_file_path}: {e}\n")
             return
     elif method == "flatpak":
-        flatpak_file_path = Path(settings["installation_files"]["flatpak"].replace("~", str(user_home)))
-        try:
-            flatpak_content = flatpak_file_path.read_text()
-        except FileNotFoundError:
-            sys.stderr.write(f"Error: Flatpak configuration file not found at {flatpak_file_path}\n")
-            return
-        except Exception as e:
-            sys.stderr.write(f"Error reading Flatpak file: {e}\n")
-            return
-
         app_id = selected_attr
         origin = selected_pkg.get("origin", "flathub")
 
-        if f'appId = "{app_id}"' in flatpak_content:
-            print(f"{app_id} already exists in {flatpak_file_path}, skipping addition.")
+        if f'appId = "{app_id}"' in packages_file_content:
+            print(f"{app_id} already exists in {packages_file_path}, skipping addition.")
             return
 
         new_package_line = f'    {{ appId = "{app_id}"; origin = "{origin}"; }}\n'
 
-        lines = flatpak_content.splitlines(keepends=True)
+        lines = packages_file_content.splitlines(keepends=True)
         insert_line_str = "  services.flatpak.packages = ["
         end_list_str = "  ];"
         found_insert_index = -1
@@ -213,10 +215,10 @@ def add(pkg_name: str, method: str = None):
             if found_insert_index != -1 and end_list_str in line:
                 found_end_index = i
                 break
-        
+
         if found_insert_index == -1 or found_end_index == -1:
             sys.stderr.write(
-                f"Error: Could not find package list in {flatpak_file_path}\n"
+                f"Error: Could not find flatpak app list in {packages_file_path}\n"
                 f"Expected to find:\n{insert_line_str}\n...\n{end_list_str}\n"
             )
             return
@@ -224,15 +226,15 @@ def add(pkg_name: str, method: str = None):
         lines.insert(found_end_index, new_package_line)
 
         try:
-            backup_path = flatpak_file_path.with_suffix(".bak")
-            backup_path.write_text(flatpak_content)
+            backup_path = packages_file_path.with_suffix(".bak")
+            backup_path.write_text(packages_file_content)
 
-            flatpak_file_path.write_text("".join(lines))
-            print(f"Successfully added {app_id} to {flatpak_file_path}")
+            packages_file_path.write_text("".join(lines))
+            print(f"Successfully added {app_id} to {packages_file_path}")
 
             return
         except Exception as e:
-            sys.stderr.write(f"Failed to write changes to {flatpak_file_path}: {e}\n")
+            sys.stderr.write(f"Failed to write changes to {packages_file_path}: {e}\n")
             return
 
 def remove(pkg_name: str, method: str = None):
@@ -244,18 +246,18 @@ def remove(pkg_name: str, method: str = None):
         sys.stderr.write(f"Removal method '{method}' is not supported.\n")
         sys.exit(1)
 
-    if method == "nix_environment":
-        nix_env_file_path = Path(settings["installation_files"]["nix_environment"].replace("~", str(user_home)))
-        try:
-            nix_env_content = nix_env_file_path.read_text()
-        except FileNotFoundError:
-            sys.stderr.write(f"Error: file not found at {nix_env_file_path}\n")
-            return
-        except Exception as e:
-            sys.stderr.write(f"Error reading file at: {e}\n")
-            return
+    packages_file_path = Path(settings["installation_files"]["packages_file"]).expanduser()
+    try:
+        packages_file_content = packages_file.read_text()
+    except FileNotFoundError:
+        sys.stderr.write(f"Error: packages file not found at {packages_file_path}!\n")
+        return
+    except Exception as e:
+        sys.stderr.write(f"Error reading packages file: {e}\n")
+        return
 
-        lines = nix_env_content.splitlines(keepends=True)
+    if method == "nix_environment":
+        lines = packages_file_path.splitlines(keepends=True)
         package_found = False
         new_lines = []
         for line in lines:
@@ -266,32 +268,22 @@ def remove(pkg_name: str, method: str = None):
             new_lines.append(line)
 
         if not package_found:
-            print(f"{pkg_name} not found in {nix_env_file_path}, nothing to do.")
+            print(f"{pkg_name} not found in {packages_file_path}, nothing to do.")
             return
 
         try:
             backup_path = nix_env_file_path.with_suffix(".bak")
-            backup_path.write_text(nix_env_content)
+            backup_path.write_text(packages_file_path)
 
             nix_env_file_path.write_text("".join(new_lines))
-            print(f"Successfully removed {pkg_name} from {nix_env_file_path}")
+            print(f"Successfully removed {pkg_name} from {packages_file_path}")
             return
         except Exception as e:
-            sys.stderr.write(f"Failed to write changes to {nix_env_file_path}: {e}\n")
+            sys.stderr.write(f"Failed to write changes to {packages_file_path}: {e}\n")
             return
 
     elif method == "home_manager":
-        hm_file_path = Path(settings["installation_files"]["home_manager"].replace("~", str(user_home)))
-        try:
-            hm_content = hm_file_path.read_text()
-        except FileNotFoundError:
-            sys.stderr.write(f"Error: file not found at {hm_file_path}\n")
-            return
-        except Exception as e:
-            sys.stderr.write(f"Error reading file: {e}\n")
-            return
-
-        lines = hm_content.splitlines(keepends=True)
+        lines = packages_file_path.splitlines(keepends=True)
         package_found = False
         new_lines = []
         for line in lines:
@@ -302,31 +294,21 @@ def remove(pkg_name: str, method: str = None):
             new_lines.append(line)
 
         if not package_found:
-            print(f"{pkg_name} not found in {hm_file_path}, nothing to do.")
+            print(f"{pkg_name} not found in {packages_file_path}, nothing to do.")
             return
 
         try:
             backup_path = hm_file_path.with_suffix(".bak")
-            backup_path.write_text(hm_content)
+            backup_path.write_text(packages_file_path)
 
             hm_file_path.write_text("".join(new_lines))
-            print(f"Successfully removed {pkg_name} from {hm_file_path}")
+            print(f"Successfully removed {pkg_name} from {packages_file_path}")
             return
         except Exception as e:
-            sys.stderr.write(f"Failed to write changes to {hm_file_path}: {e}\n")
+            sys.stderr.write(f"Failed to write changes to {packages_file_path}: {e}\n")
             return
     elif method == "flatpak":
-        flatpak_file_path = Path(settings["installation_files"]["flatpak"].replace("~", str(user_home)))
-        try:
-            flatpak_content = flatpak_file_path.read_text()
-        except FileNotFoundError:
-            sys.stderr.write(f"Error: file not found at {flatpak_file_path}\n")
-            return
-        except Exception as e:
-            sys.stderr.write(f"Error reading file: {e}\n")
-            return
-
-        lines = flatpak_content.splitlines(keepends=True)
+        lines = packages_file_path.splitlines(keepends=True)
         package_found = False
         new_lines = []
         for line in lines:
@@ -336,17 +318,17 @@ def remove(pkg_name: str, method: str = None):
             new_lines.append(line)
 
         if not package_found:
-            print(f"{pkg_name} not found in {flatpak_file_path}, nothing to do.")
+            print(f"{pkg_name} not found in {packages_file_path}, nothing to do.")
             return
 
         try:
             backup_path = flatpak_file_path.with_suffix(".bak")
-            backup_path.write_text(flatpak_content)
+            backup_path.write_text(packages_file_path)
 
             flatpak_file_path.write_text("".join(new_lines))
-            print(f"Successfully removed {pkg_name} from {flatpak_file_path}")
+            print(f"Successfully removed {pkg_name} from {packages_file_path}")
 
             return
         except Exception as e:
-            sys.stderr.write(f"Failed to write changes to {flatpak_file_path}: {e}\n")
+            sys.stderr.write(f"Failed to write changes to {packages_file_path}: {e}\n")
             return

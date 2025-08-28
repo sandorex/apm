@@ -26,9 +26,7 @@ SETTINGS_PATH = Path(get_user_home()) / ".config" / "apm" / "settings.json"
 DEFAULT_SETTINGS = {
     "flake_location": "~/Documents/nix-config",
     "installation_files": {
-        "nix_environment": "~/Documents/nix-config/apps/nixos-packages.nix",
-        "flatpak": "~/Documents/nix-config/apps/flatpak-packages.nix",
-        "home_manager": "~/Documents/nix-config/apps/home-manager-packages.nix"
+        "packages_file": "~/Documents/nix-config/apm.nix"
     },
     "default_install_method": "home_manager",
     "rebuild_command": "sudo nixos-rebuild switch --flake ~/Documents/nix-config"
